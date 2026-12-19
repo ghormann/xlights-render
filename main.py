@@ -40,6 +40,7 @@ class MQTTClient:
 		self.namequeue_low = []
 		self.namequeue_ready = []
 		self.midnight_names = []
+		self.reset_midnight_when_done = False
 		client.message_callback_add("/christmas/personsName", self.on_name)
 		client.message_callback_add("/christmas/personsNameFront", self.on_name_front)
 		client.message_callback_add("/christmas/personsNameRemove", self.on_name_remove)
@@ -95,6 +96,14 @@ class MQTTClient:
 			self.namequeue_ready = state.get("namequeue_ready", [])
 			self.midnight_names = state.get("midnight_names", [])
 			self.status = state.get("status", "IDLE")
+			# Restarted part way through a render: nothing would finish it
+			if self.status == "GENERATING":
+				gen.logIt("Was rendering names when stopped; rendering them again")
+				self.status = "PENDING"
+			elif self.status == "GENERATING_MIDNIGHT":
+				# The scheduler asks again if it is still before midnight
+				gen.logIt("Was rendering midnight when stopped; back to IDLE")
+				self.status = "IDLE"
 			self.birthday = state.get("birthday", "")
 			gen.logIt("Loaded state: " + str(len(self.namequeue)) + " queued, " +
 				str(len(self.namequeue_low)) + " low, " +
@@ -141,8 +150,22 @@ class MQTTClient:
 	def on_action(self, client, userdata, msg):
 		action = msg.payload.decode('UTF-8').upper()
 		gen.logIt("Received Action " + msg.topic + " " + action)
-		if "GENERATE_MIDNIGHT" == action:
+		if "GENERATE_MIDNIGHT" == action and self.status in ("GENERATING_MIDNIGHT", "READY_MIDNIGHT"):
+			# The scheduler repeats the request in case one is lost
+			gen.logIt("Midnight already " + self.status + ", ignoring " + action)
+			return
+		elif "GENERATE_MIDNIGHT" == action:
 			self.status = "PENDING_MIDNIGHT"
+			self.reset_midnight_when_done = False
+		elif "RESET_MIDNIGHT" == action:
+			# Left over from a rehearsal or the last midnight
+			if self.status in ("PENDING_MIDNIGHT", "READY_MIDNIGHT"):
+				self.status = "IDLE"
+			elif self.status == "GENERATING_MIDNIGHT":
+				gen.logIt("Midnight render still running; back to IDLE when it finishes")
+				self.reset_midnight_when_done = True
+			else:
+				return
 		elif "GENERATE" == action and "IDLE" == self.status:
 			self.status = "PENDING"
 		elif "RESET" == action and "READY_MIDNIGHT" == self.status:
@@ -267,6 +290,9 @@ class MQTTClient:
 		self.status = "READY"
 		if midnight:
 			self.status = "READY_MIDNIGHT"
+			if self.reset_midnight_when_done:
+				self.reset_midnight_when_done = False
+				self.status = "IDLE"
 		self.save_state()
 		gen.logIt("----------------------------")
 		gen.logIt(datetime.datetime.now())

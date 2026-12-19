@@ -60,7 +60,7 @@ docs/
 | `/christmas/personsNameRemove` | Subscribe | JSON `{"name": "ALICE"}` — removes from queue |
 | `/christmas/personsNameLow` | Subscribe | Same as personsName — lower-priority queue |
 | `/christmas/nameBirthday` | Subscribe | Plain text name string |
-| `/christmas/nameAction` | Subscribe | `GENERATE`, `GENERATE_MIDNIGHT`, or `RESET` |
+| `/christmas/nameAction` | Subscribe | `GENERATE`, `GENERATE_MIDNIGHT`, `RESET`, or `RESET_MIDNIGHT` (see Midnight Status below) |
 | `/christmas/nameQueue` | Publish | JSON snapshot of all queues and current status |
 | `/christmas/nameBatch` | Publish | After each regular batch is sent to FPP: `{"ts": ..., "names": [{"name", "from", "ts"}]}` (filler names have `from: "System"`) |
 
@@ -71,6 +71,13 @@ docs/
 - Up to 13 names are pulled per generation cycle: first from the normal queue, then from the low-priority queue, then padded with names from a built-in fallback list (`baseNames`).
 - Names already in the queue are deduplicated automatically.
 - Midnight sequences collect all names received throughout the night (up to 150) and render them as a single long scrolling sequence.
+
+### Midnight Status
+
+- `GENERATE_MIDNIGHT` → `PENDING_MIDNIGHT` → `GENERATING_MIDNIGHT` → `READY_MIDNIGHT`. The scheduler sends `RESET` while `Internal_Midnight` plays, which goes back to `IDLE`.
+- The scheduler repeats `GENERATE_MIDNIGHT` in case one is lost, so it is ignored while already `GENERATING_MIDNIGHT` or `READY_MIDNIGHT`.
+- `RESET_MIDNIGHT` clears a midnight status left over from a rehearsal or the last midnight (the scheduler sends it well away from midnight). `PENDING_MIDNIGHT` and `READY_MIDNIGHT` go straight to `IDLE`; a render in progress goes to `IDLE` when it finishes. Regular statuses are left alone.
+- The status is saved in `cache/state.json`. If the pod stops during a render, a saved `GENERATING` starts that render again, and a saved `GENERATING_MIDNIGHT` goes back to `IDLE` (the scheduler asks again if it is still before midnight).
 
 ---
 
